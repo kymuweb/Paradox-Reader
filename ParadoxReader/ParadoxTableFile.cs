@@ -595,6 +595,16 @@ namespace ParadoxReader
             return null;
         }
 
+        private static bool BytesEqual(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        private static string DescribeCounters(byte[] h) =>
+            $"[2C={h[0x2C]:X2} 2D={h[0x2D]:X2} 2F={h[0x2F]:X2} rows={BitConverter.ToInt32(h, ParadoxHeaderOffsets.RecordCount)}]";
+
         private void VerifyFileHeadersChanged(Dictionary<string, byte[]> before, string operation)
         {
             if (before == null) return;
@@ -607,9 +617,16 @@ namespace ParadoxReader
                 try { now = ReadHeaderBytes(kv.Key); }
                 catch (Exception ex) { problems.Add(Path.GetFileName(kv.Key) + " unreadable: " + ex.Message); continue; }
                 after[kv.Key] = now;
-                bool same = true;
-                for (int i = 0; i < now.Length && same; i++) same = now[i] == kv.Value[i];
-                if (same) unchanged.Add(Path.GetFileName(kv.Key));
+                if (BytesEqual(now, kv.Value))
+                {
+                    // Re-read once after a short delay to rule out a stale/late view of the file.
+                    System.Threading.Thread.Sleep(50);
+                    try { now = ReadHeaderBytes(kv.Key); } catch { }
+                    after[kv.Key] = now;
+                    unchanged.Add(BytesEqual(now, kv.Value)
+                        ? Path.GetFileName(kv.Key) + " " + DescribeCounters(now)
+                        : Path.GetFileName(kv.Key) + " (changed only after 50ms re-read)");
+                }
             }
 
             // Row counts: every XGn holds one row per table record; every YGn holds one row per
